@@ -32,14 +32,25 @@ const esc = (s) =>
   NEED.test(s) ? '"' + (s.indexOf('"') !== -1 ? s.replaceAll('"', '""') : s) + '"' : s;
 
 // --- sample-based engine choice (correctness does not depend on it) ---
+// Engine B only pays off when rows carry many bytes (>250/row, so the
+// retained escaped strings of engine A get expensive) spread over few
+// columns (<50 distinct in the sample) and few cells per row (<12):
+// then streaming row-by-row beats holding the whole table. Wide or
+// dense inputs stay on A, whose sparse emit handles them better.
+// cols/cells only grow during the scan, so once either threshold is
+// crossed B is impossible and the scan stops early instead of walking
+// the remaining sample rows (matters when the first rows are huge).
 let useB = false;
 if (data.length > 0 && text.length / data.length > 250) {
   const sampleN = data.length < 48 ? data.length : 48;
+  const cellLimit = 12 * sampleN;
   const seen = Object.create(null);
   let cols = 0;
   let cells = 0;
+  let over = false;
   const scan = (o, prefix) => {
     for (const k in o) {
+      if (over) return;
       const v = o[k];
       const path = prefix + k;
       if (v !== null && typeof v === 'object' && !Array.isArray(v)) scan(v, path + '.');
@@ -49,11 +60,12 @@ if (data.length > 0 && text.length / data.length > 250) {
           seen[path] = 1;
           cols++;
         }
+        if (cols >= 50 || cells >= cellLimit) over = true;
       }
     }
   };
-  for (let i = 0; i < sampleN; i++) scan(data[i], '');
-  useB = cols < 50 && cells / sampleN < 12;
+  for (let i = 0; i < sampleN && !over; i++) scan(data[i], '');
+  useB = !over && cols < 50 && cells / sampleN < 12;
 }
 
 if (useB) {
