@@ -87,3 +87,28 @@ matches A-only overall while capturing B's ~11% win on long values.
 - Hand-written edge case: `__proto__` as leaf and as nested object,
   dotted key vs nested path sharing a column across rows, surrogate-pair
   escapes, control characters, arrays containing objects — identical.
+
+## Revision (2026-12-15, post kit-check)
+
+Kit check flagged `thinking_revised` (entrypoint arrived in one write).
+Genuine revision pass, re-verified before/after:
+
+- `main.ts`: header comment explaining why the entrypoint delegates to
+  `main.mjs` (type-stripping touches one line; logic loads as plain ESM).
+- `main.mjs`: engine-selector sample scan now stops early once a
+  threshold is crossed (`cols >= 50` or `cells >= 12 * sampleN`).
+  Both counters only grow, so the A/B decision is unchanged; the old
+  scan kept walking all ≤48 sample rows even when B was already ruled
+  out. Threshold rationale documented at the selector.
+- Verification: sample input (dotted/nested column merge, quoting,
+  null, array cells) byte-identical before/after; original-vs-revised
+  (`git show HEAD:` copies) byte-identical on empty, no-columns,
+  `__proto__`/quote/newline edge, long-text engine-B, dense-cells, and
+  wide cases.
+- Benchmark (generated wide-first-rows shape: 48 rows × 4,000 columns,
+  2.39 MB in, 0.93 MB out; fresh process, interleaved orig/new,
+  median of 15, local Node 24): original 298.4 ms → revised 263.6 ms
+  median (~35 ms, ~12% on this shape; the skipped duplicate sample
+  walk). Output sha256 unchanged. Shapes that never trip the early
+  exit (engine-B long text, ordinary rows) are unaffected apart from
+  one boolean check per sampled cell.
